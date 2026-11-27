@@ -1,4 +1,7 @@
-"""Print averaged readings of all connected PMD-AD-P5M2 devices. Ctrl+C to stop."""
+"""Print polled readings of all connected PMD-AD-P5M2 devices.
+
+Shows the current mean, and the min and max since the start. Ctrl+C to stop.
+"""
 
 import argparse
 import os
@@ -18,28 +21,47 @@ from p5m2_pycore import (
 )
 
 NUM_SAMPLES = 20
+UNITS = {"voltage": "V", "current": "A", "power": "W"}
 CLEAR = "\033[H\033[J"  # cursor home, then clear to the end of the screen
 
 
-def read_row(ser):
-    """Return averaged values as a table row, or a description of the failure."""
-    samples = []
-    try:
-        for _ in range(NUM_SAMPLES):
-            sensors = read_sensors(ser)
-            if sensors is None:
-                return "  Sensor read timed out."
-            samples.append(sensors)
-    except serial.SerialException as e:
-        return f"  Read failed: {e}"
+class Device:
+    """Poll one device and keep the min and max of every poll since the start."""
 
-    values = [translate_sensors(s) for s in samples]
-    avg = {key: statistics.mean(v[key] for v in values) for key in values[0]}
-    warning = "" if all(map(is_plausible, samples)) else "  BAD Vdd, try --restart-adc"
-    return (
-        f'{avg["voltage"]:>8.3f} V{avg["current"]:>8.3f} A'
-        f'{avg["power"]:>8.2f} W{avg["vdd"]:>8.3f} V{warning}'
-    )
+    def __init__(self, ser):
+        self.ser = ser
+        self.label = f"{ser.port}  UID {read_uid(ser) or 'unknown'}"
+        self._low = {}
+        self._high = {}
+
+    def report(self):
+        """Take NUM_SAMPLES polls and return the lines to print."""
+        samples = []
+        try:
+            for _ in range(NUM_SAMPLES):
+                sensors = read_sensors(self.ser)
+                if sensors is None:
+                    return [self.label, "Sensor read timed out."]
+                samples.append(sensors)
+        except serial.SerialException as e:
+            return [self.label, f"Read failed: {e}"]
+
+        values = [translate_sensors(s) for s in samples]
+        vdd = statistics.mean(v["vdd"] for v in values)
+        warning = "" if all(map(is_plausible, samples)) else "  BAD Vdd, try --restart-adc"
+        lines = [
+            f"{self.label}  Vdd {vdd:.3f} V{warning}",
+            f'{"":10}{"mean":>10}{"min":>10}{"max":>10}',
+        ]
+        for key, unit in UNITS.items():
+            polls = [v[key] for v in values]
+            low = self._low[key] = min(self._low.get(key, polls[0]), *polls)
+            high = self._high[key] = max(self._high.get(key, polls[0]), *polls)
+            lines.append(
+                f"{key:10}{statistics.mean(polls):>8.3f} {unit}"
+                f"{low:>8.3f} {unit}{high:>8.3f} {unit}"
+            )
+        return lines
 
 
 def main():
@@ -64,21 +86,18 @@ def main():
         if args.restart_adc:
             for ser in devices:
                 restart_adc(ser)
-        names = [f"{ser.port:<7}{read_uid(ser) or 'unknown':<24}" for ser in devices]
-        header = f'{"Port":<7}{"UID":<24}{"Voltage":>10}{"Current":>10}{"Power":>10}{"Vdd":>10}'
+        readers = [Device(ser) for ser in devices]
+        header = f"Reading from {len(devices)} device(s). Ctrl+C to stop."
 
-        # Redraw in place in a terminal; otherwise append one row per device.
+        # Redraw in place in a terminal; otherwise append each update.
         redraw = not args.once and sys.stdout.isatty()
         if redraw:
             os.system("cls" if os.name == "nt" else "clear")
-        else:
-            print(header)
         while True:
-            rows = [name + read_row(ser) for name, ser in zip(names, devices)]
-            if redraw:
-                print(CLEAR + "\n".join([header, *rows]), flush=True)
-            else:
-                print("\n".join(rows), flush=True)
+            text = "\n\n".join("\n".join(reader.report()) for reader in readers)
+            # One write per update, to avoid flicker.
+            prefix = f"{CLEAR}{header}\n\n" if redraw else ""
+            print(prefix + text + ("" if redraw or args.once else "\n"), flush=True)
             if args.once:
                 return
             time.sleep(0.1 if redraw else 1)

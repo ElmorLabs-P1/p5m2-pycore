@@ -31,12 +31,14 @@ Both scripts use every connected device. Use `--port COM3` to pick one, and repe
 ```
 
 ```
-Port   UID                        Voltage   Current     Power       Vdd
-COM3   27005900085032304b353620   3.337 V   0.407 A    1.35 W   2.231 V
-COM4   4c002900085032304b353620   0.000 V   0.000 A    0.00 W   3.261 V
+COM3  UID 27005900085032304b353620  Vdd 2.231 V
+                mean       min       max
+voltage      3.337 V   3.330 V   3.344 V
+current      0.407 A   0.368 A   0.676 A
+power        1.350 W   1.220 W   2.250 W
 ```
 
-Each row is the mean of 20 polls. `Vdd` is the supply voltage reported by the device's microcontroller. Devices are polled one after another.
+`mean` covers the latest 20 polls. `min` and `max` cover every poll since the script started; with `--once`, those 20 polls. `Vdd` is the supply voltage reported by the device's microcontroller. Devices are polled one after another. Polling can miss short peaks, so use streaming to catch them.
 
 ### Streaming
 
@@ -50,11 +52,13 @@ Streaming from 1 device(s). Ctrl+C to stop.
 
 COM3  UID 27005900085032304b353620  Vdd 2.231 V
 322 blocks/s, 40894 samples
-                 min      mean       max
-voltage      3.320 V   3.336 V   3.346 V
-current      0.333 A   0.426 A   0.767 A
-power        1.115 W   1.420 W   2.553 W
+                 min      mean       max    ses. min  ses. max
+voltage      3.320 V   3.336 V   3.346 V     3.314 V   3.349 V
+current      0.333 A   0.426 A   0.767 A     0.331 A   1.188 A
+power        1.115 W   1.420 W   2.553 W     1.107 W   3.948 W
 ```
+
+`min`, `mean` and `max` cover the last second. `ses. min` and `ses. max` cover all samples shown since the start; restart the script to reset them.
 
 With several devices, each gets its own table. They are read in parallel but are not synchronized in time. Two devices have been tested together.
 

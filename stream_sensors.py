@@ -1,6 +1,6 @@
 """Stream from all connected PMD-AD-P5M2 devices, showing min/mean/max each second.
 
-Ctrl+C to stop.
+The session min and max cover every sample since the start. Ctrl+C to stop.
 """
 
 import argparse
@@ -27,6 +27,7 @@ class Reader(threading.Thread):
         self.error = None
         self._stop_event = stop
         self._lock = threading.Lock()
+        self._session = {key: (float("inf"), float("-inf")) for key in UNITS}  # min, max
         self._reset()
 
     def _reset(self):
@@ -68,12 +69,16 @@ class Reader(threading.Thread):
         lines = [
             f"{self.label}  Vdd {self.vdd:.3f} V",
             f"{blocks / elapsed:.0f} blocks/s, {samples} samples",
-            f'{"":10}{"min":>10}{"mean":>10}{"max":>10}',
+            f'{"":10}{"min":>10}{"mean":>10}{"max":>10}{"ses. min":>12}{"ses. max":>10}',
         ]
         for key, unit in UNITS.items():
             low, total, high = stats[key]
+            session_low = min(self._session[key][0], low)
+            session_high = max(self._session[key][1], high)
+            self._session[key] = (session_low, session_high)
             lines.append(
                 f"{key:10}{low:>8.3f} {unit}{total / samples:>8.3f} {unit}{high:>8.3f} {unit}"
+                f"{session_low:>10.3f} {unit}{session_high:>8.3f} {unit}"
             )
         return lines
 
