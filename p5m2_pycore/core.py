@@ -29,6 +29,7 @@ _VDD_MAX_MV = 3600
 class CMD(IntEnum):
     READ_VENDOR_DATA = 0x01
     READ_SENSOR_VALUES = 0x04
+    WRITE_CONT_TX = 0x05
     CONFIG_ADC = 0x06
 
 

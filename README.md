@@ -31,11 +31,34 @@ with open_device() as ser:
         print(translate_sensors(sensors))  # keys: vdd, voltage, current, power
 ```
 
+## Streaming
+
+Polling returns one sample per request. Streaming returns every sample the device sends, about 320 blocks of 127 samples per second (roughly 40,000 samples per second).
+
+```
+.venv\Scripts\python stream_sensors.py                 # min/mean/max, refreshed each second
+.venv\Scripts\python stream_sensors.py --duration 5    # stop after 5 s
+```
+
+```python
+from p5m2_pycore import Stream, open_device
+
+with open_device() as ser, Stream(ser) as stream:
+    block = stream.read_block()  # None on timeout
+    if block is not None:
+        print(max(block["current"]))  # keys: voltage, current, power
+```
+
+- Streamed values do not include the device's user calibration, so they differ from polled values on a unit with non-zero calibration.
+- Vdd is polled once when streaming starts and used for all conversions.
+- Blocks have no counter or timestamp, so lost data cannot be detected. Read continuously to keep up.
+- Do not poll while streaming.
+
 ## Notes
 
-- Each reading shown is the mean of 20 polls.
+- `read_sensors.py` shows the mean of 20 polls.
 - A `BAD Vdd` warning only catches an out-of-range supply value, not every kind of frozen reading.
-- Continuous streaming and calibration commands are not implemented.
+- The calibration commands are not implemented.
 
 ## License
 

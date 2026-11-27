@@ -7,3 +7,4 @@ from .core import (
     is_plausible,
     restart_adc,
 )
+from .stream import SAMPLES_PER_BLOCK, Stream
