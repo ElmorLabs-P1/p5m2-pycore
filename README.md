@@ -1,64 +1,134 @@
 # p5m2-pycore
 
-Read voltage, current and power from an ElmorLabs PMD-AD-P5M2 in Python.
+Python interface for the ElmorLabs PMD-AD-P5M2: read voltage, current and power over USB, either one reading at a time or as a continuous stream.
 
-## Setup (Windows, Python 3.11+)
+## Requirements
+
+- Python 3.11 or newer
+- pyserial 3.5 or newer
+- Tested on Windows. The device shows up as an STM32 virtual COM port.
+
+## Setup
 
 ```
+git clone https://github.com/ElmorLabs-P1/p5m2-pycore.git
+cd p5m2-pycore
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
 ```
 
-## Run
+Close the monitor software before running anything, as only one program can hold the COM port.
 
-Close the monitor software first, as only one program can hold the COM port.
+## Scripts
+
+Both scripts find the device automatically. Use `--port COM3` to pick a port. Ctrl+C stops them.
+
+### Polled readings
 
 ```
-.venv\Scripts\python read_sensors.py            # live readings
+.venv\Scripts\python read_sensors.py            # live, refreshed in place
 .venv\Scripts\python read_sensors.py --once     # single reading
 ```
 
-Options: `--port COM3`, and `--restart-adc` to recover from frozen readings.
+```
+Reading from COM3
+   Voltage   Current     Power       Vdd
+   3.337 V   0.407 A    1.35 W   2.231 V
+```
 
-## Use as a library
+Each line is the mean of 20 polls. `Vdd` is the supply voltage reported by the device's microcontroller.
+
+### Streaming
+
+```
+.venv\Scripts\python stream_sensors.py                 # refreshed each second
+.venv\Scripts\python stream_sensors.py --duration 5    # stop after 5 s
+```
+
+```
+Streaming from COM3, Vdd 2.231 V. Ctrl+C to stop.
+
+322 blocks/s, 40894 samples
+                 min      mean       max
+voltage      3.320 V   3.336 V   3.346 V
+current      0.333 A   0.426 A   0.767 A
+power        1.115 W   1.420 W   2.553 W
+```
+
+## Library use
+
+Run your code from the repository folder; there is no installable package yet.
+
+### Polling
 
 ```python
 from p5m2_pycore import open_device, read_sensors, translate_sensors
 
 with open_device() as ser:
-    sensors = read_sensors(ser)
+    sensors = read_sensors(ser)  # None on timeout
     if sensors is not None:
         print(translate_sensors(sensors))  # keys: vdd, voltage, current, power
 ```
 
-## Streaming
-
-Polling returns one sample per request. Streaming returns every sample the device sends, about 320 blocks of 127 samples per second (roughly 40,000 samples per second).
-
-```
-.venv\Scripts\python stream_sensors.py                 # min/mean/max, refreshed each second
-.venv\Scripts\python stream_sensors.py --duration 5    # stop after 5 s
-```
+### Streaming
 
 ```python
 from p5m2_pycore import Stream, open_device
 
 with open_device() as ser, Stream(ser) as stream:
-    block = stream.read_block()  # None on timeout
-    if block is not None:
-        print(max(block["current"]))  # keys: voltage, current, power
+    for _ in range(100):
+        block = stream.read_block()  # None on timeout
+        if block is not None:
+            print(max(block["current"]))
 ```
 
-- Streamed values do not include the device's user calibration, so they differ from polled values on a unit with non-zero calibration.
-- Vdd is polled once when streaming starts and used for all conversions.
+A block is a dict with the keys `voltage`, `current` and `power`, each a list of 127 samples. Leaving the `with` block stops streaming.
+
+### Functions
+
+Values are in volts, amps and watts.
+
+| Name | Description |
+|---|---|
+| `open_device(port=None)` | Open the given or first matching port. Raises `RuntimeError` if no device is available. |
+| `get_ports()` | List candidate ports without opening them. PMD2/PMD2X use the same USB IDs and are listed too. |
+| `read_vendor_data(ser)` | Vendor ID, product ID and firmware version, or `None` if the device does not match. |
+| `read_sensors(ser)` | One raw sensor reading, or `None` on timeout. |
+| `translate_sensors(sensors)` | Convert a raw reading to a dict. |
+| `is_plausible(sensors)` | `False` if Vdd shows the reading cannot be trusted. |
+| `restart_adc(ser)` | Restart the ADC with the firmware's startup settings. |
+| `Stream(ser)` | Context manager for streaming. `read_block()` returns the next block, `vdd` holds the supply voltage used. |
+
+## Polling or streaming
+
+| | Polling | Streaming |
+|---|---|---|
+| Samples | One per request | About 40,000 per second (about 320 blocks) |
+| Conversion | By the device | By this library |
+| User calibration | Applied | Not applied |
+
+Use streaming to catch short current peaks. When streaming:
+
+- Values differ from polled ones on a unit with non-zero calibration.
+- Vdd is polled once at the start and used for all conversions.
 - Blocks have no counter or timestamp, so lost data cannot be detected. Read continuously to keep up.
-- Do not poll while streaming.
+- Do not poll the same device while streaming.
+- Conversion assumes the ADC settings the firmware starts with.
 
-## Notes
+## Frozen readings
 
-- `read_sensors.py` shows the mean of 20 polls.
-- A `BAD Vdd` warning only catches an out-of-range supply value, not every kind of frozen reading.
-- The calibration commands are not implemented.
+The device has been seen to return the same wrong values repeatedly, with an implausibly high Vdd (about 19 V). Restarting the ADC recovered it:
+
+```
+.venv\Scripts\python read_sensors.py --restart-adc --once
+```
+
+The cause is unknown. The restart is not saved to flash. The `BAD Vdd` warning only catches an out-of-range Vdd, not every kind of frozen reading.
+
+## Limitations
+
+- The calibration read and write commands are not implemented.
+- A healthy device reports a Vdd of about 2.2 V, which is unexplained. Absolute accuracy has not been checked against a multimeter.
 
 ## License
 
