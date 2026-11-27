@@ -5,6 +5,7 @@ Wire format taken from the el-p5m2-fw sources (pmd_cmd.c, pmd-ad.h).
 """
 
 import time
+import warnings
 from ctypes import LittleEndianStructure, c_uint8, c_uint16, sizeof
 from enum import IntEnum
 from typing import Dict, List, Optional
@@ -20,14 +21,17 @@ PRODUCT_ID = 0x16
 _USB_VID = 0x0483
 _USB_PID = 0x5740
 
-# Plausible range for the reported Vdd. A healthy unit read about 2.2 V and a
-# stuck one 19.4 V (see issue1.md in the firmware repo).
+_UID_LENGTH = 12
+
+# Plausible range for the reported Vdd. Working units read 2.2 V and 3.3 V, a
+# stuck one 19.4 V.
 _VDD_MIN_MV = 1600
 _VDD_MAX_MV = 3600
 
 
 class CMD(IntEnum):
     READ_VENDOR_DATA = 0x01
+    READ_UID = 0x02
     READ_SENSOR_VALUES = 0x04
     WRITE_CONT_TX = 0x05
     CONFIG_ADC = 0x06
@@ -100,6 +104,38 @@ def open_device(port: Optional[str] = None) -> serial.Serial:
             errors.append(f"{candidate}: {e}")
         ser.close()
     raise RuntimeError("No PMD-AD-P5M2 available. " + "; ".join(errors))
+
+
+def open_devices(ports: Optional[List[str]] = None) -> List[serial.Serial]:
+    """Open the given ports, or every port that identifies as a PMD-AD-P5M2.
+
+    A port that was asked for and cannot be opened is an error. During
+    auto-detection it is skipped with a warning. Close the returned ports when
+    done.
+    """
+    candidates = ports or sorted(get_ports(), key=lambda p: (len(p), p))  # COM4 before COM10
+    devices = []
+    errors = []
+    for candidate in dict.fromkeys(candidates):  # drop duplicates, keep the order
+        try:
+            devices.append(open_device(candidate))
+        except RuntimeError as e:
+            errors.append(str(e))
+    if errors and (ports or not devices):
+        for ser in devices:
+            ser.close()
+        raise RuntimeError("\n".join(errors))
+    if not devices:
+        raise RuntimeError("No PMD-AD-P5M2 found.")
+    for error in errors:
+        warnings.warn(error)
+    return devices
+
+
+def read_uid(ser: serial.Serial) -> Optional[str]:
+    """Return the microcontroller's unique ID as hex, or None on timeout."""
+    buffer = _query(ser, CMD.READ_UID, _UID_LENGTH)
+    return None if buffer is None else buffer.hex()
 
 
 def read_sensors(ser: serial.Serial) -> Optional[SensorStruct]:

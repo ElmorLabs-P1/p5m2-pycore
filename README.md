@@ -21,7 +21,7 @@ Close the monitor software before running anything, as only one program can hold
 
 ## Scripts
 
-Both scripts find the device automatically. Use `--port COM3` to pick a port. Ctrl+C stops them.
+Both scripts use every connected device. Use `--port COM3` to pick one, and repeat it to pick several. Devices are told apart by their unique ID (UID). Ctrl+C stops the scripts.
 
 ### Polled readings
 
@@ -31,12 +31,12 @@ Both scripts find the device automatically. Use `--port COM3` to pick a port. Ct
 ```
 
 ```
-Reading from COM3
-   Voltage   Current     Power       Vdd
-   3.337 V   0.407 A    1.35 W   2.231 V
+Port   UID                        Voltage   Current     Power       Vdd
+COM3   27005900085032304b353620   3.337 V   0.407 A    1.35 W   2.231 V
+COM4   4c002900085032304b353620   0.000 V   0.000 A    0.00 W   3.261 V
 ```
 
-Each line is the mean of 20 polls. `Vdd` is the supply voltage reported by the device's microcontroller.
+Each row is the mean of 20 polls. `Vdd` is the supply voltage reported by the device's microcontroller. Devices are polled one after another.
 
 ### Streaming
 
@@ -46,14 +46,17 @@ Each line is the mean of 20 polls. `Vdd` is the supply voltage reported by the d
 ```
 
 ```
-Streaming from COM3, Vdd 2.231 V. Ctrl+C to stop.
+Streaming from 1 device(s). Ctrl+C to stop.
 
+COM3  UID 27005900085032304b353620  Vdd 2.231 V
 322 blocks/s, 40894 samples
                  min      mean       max
 voltage      3.320 V   3.336 V   3.346 V
 current      0.333 A   0.426 A   0.767 A
 power        1.115 W   1.420 W   2.553 W
 ```
+
+With several devices, each gets its own table. They are read in parallel but are not synchronized in time. Two devices have been tested together.
 
 ## Library use
 
@@ -69,6 +72,24 @@ with open_device() as ser:
     if sensors is not None:
         print(translate_sensors(sensors))  # keys: vdd, voltage, current, power
 ```
+
+### Several devices
+
+```python
+from p5m2_pycore import open_devices, read_sensors, read_uid, translate_sensors
+
+devices = open_devices()  # or open_devices(["COM3", "COM4"])
+try:
+    for ser in devices:
+        sensors = read_sensors(ser)  # None on timeout
+        if sensors is not None:
+            print(read_uid(ser), translate_sensors(sensors))
+finally:
+    for ser in devices:
+        ser.close()
+```
+
+To stream from several devices at once, use one thread per device, as `stream_sensors.py` does.
 
 ### Streaming
 
@@ -91,6 +112,8 @@ Values are in volts, amps and watts.
 | Name | Description |
 |---|---|
 | `open_device(port=None)` | Open the given or first matching port. Raises `RuntimeError` if no device is available. |
+| `open_devices(ports=None)` | Open the given ports, or all matching ones. During auto-detection, ports that cannot be opened are skipped with a warning. |
+| `read_uid(ser)` | The microcontroller's unique ID as hex, or `None` on timeout. |
 | `get_ports()` | List candidate ports without opening them. PMD2/PMD2X use the same USB IDs and are listed too. |
 | `read_vendor_data(ser)` | Vendor ID, product ID and firmware version, or `None` if the device does not match. |
 | `read_sensors(ser)` | One raw sensor reading, or `None` on timeout. |
@@ -128,7 +151,7 @@ The cause is unknown. The restart is not saved to flash. The `BAD Vdd` warning o
 ## Limitations
 
 - The calibration read and write commands are not implemented.
-- A healthy device reports a Vdd of about 2.2 V, which is unexplained. Absolute accuracy has not been checked against a multimeter.
+- Absolute accuracy has not been checked against a multimeter.
 
 ## License
 
